@@ -1,75 +1,87 @@
 import React from "react";
-import {
-    Box,
-    Card,
-    CardContent,
-    Typography,
-    List,
-    ListItem,
-    ListItemIcon,
-    ListItemText,
-    Button,
-    Container,
-} from "@mui/material";
-import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import { Box, Button, Typography } from "@mui/material";
 import { useNavigate } from "react-router-dom";
+import PageHero from "../components/PageHero";
+import Section from "../components/Section";
+import Reveal from "../components/Reveal";
 
-export default function WhyUsCard() {
-    const features = [
-        "Expert Painters with industry experience",
-        "Premium, long-lasting paint materials",
-        "On-time project delivery with quality",
-        "Transparent pricing with no hidden charges",
-    ];
-    const navigate = useNavigate()
+const features = [
+  {
+    title: "Experienced painters",
+    text: "Crews with industry experience across homes, offices, and commercial interiors.",
+  },
+  {
+    title: "Premium materials",
+    text: "Long-lasting paints and finishes selected for coverage, washability, and color depth.",
+  },
+  {
+    title: "On-time delivery",
+    text: "Clear schedules and tidy site habits so projects finish when we say they will.",
+  },
+  {
+    title: "Transparent pricing",
+    text: "Straightforward estimates with no hidden charges after work begins.",
+  },
+];
 
-    return (
-        <Container
-            maxWidth="sm"
-            sx={{
-                minHeight: "100vh",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                p: 4,
-            }}
-        >
-            <Card
+export default function WhyUs() {
+  const navigate = useNavigate();
+
+  return (
+    <Box>
+      <PageHero
+        compact
+        brand="PM Enterprise"
+        title="Why choose us"
+        subtitle="High-quality painting services designed to protect your walls and exceed expectations."
+        image="http://res.cloudinary.com/dcyszo7yw/image/upload/v1751560274/uo8p5u7bbjymylrn66od.jpg"
+        primaryCta={{ label: "Get a Free Estimate", to: "/paintcalculator" }}
+      />
+
+      <Section
+        eyebrow="Our promise"
+        title="Craftsmanship you can see in every coat"
+        subtitle="From surface prep to final walkthrough, we treat your property with the care of a long-term partner."
+      >
+        <Box sx={{ display: "flex", flexDirection: "column" }}>
+          {features.map((feature, index) => (
+            <Reveal key={feature.title} delay={index * 60}>
+              <Box
                 sx={{
-                    p: 4,
-                    borderRadius: 4,
-                    boxShadow: 4,
-                    width: "100%",
-                    textAlign: "center",
-                    backgroundColor: "#ffffff",
+                  display: "grid",
+                  gridTemplateColumns: { xs: "1fr", md: "220px 1fr" },
+                  gap: { xs: 1, md: 4 },
+                  py: { xs: 3, md: 3.5 },
+                  borderTop: "1px solid",
+                  borderColor: "divider",
+                  "&:last-of-type": {
+                    borderBottom: "1px solid",
+                    borderColor: "divider",
+                  },
                 }}
+              >
+                <Typography variant="h6">{feature.title}</Typography>
+                <Typography variant="body1" color="text.secondary" sx={{ lineHeight: 1.7 }}>
+                  {feature.text}
+                </Typography>
+              </Box>
+            </Reveal>
+          ))}
+        </Box>
+
+        <Reveal>
+          <Box sx={{ mt: 5 }}>
+            <Button
+              variant="contained"
+              color="secondary"
+              size="large"
+              onClick={() => navigate("/paintcalculator")}
             >
-                <CardContent>
-                    <Typography variant="h4" gutterBottom fontWeight="bold">
-                        Why Choose PM Enterprise?
-                    </Typography>
-                    <Typography variant="body1" color="text.secondary" mb={3}>
-                        We provide high-quality painting services designed to exceed your expectations.
-                    </Typography>
-
-                    <List>
-                        {features.map((feature, index) => (
-                            <ListItem key={index} disableGutters>
-                                <ListItemIcon>
-                                    <CheckCircleIcon color="primary" />
-                                </ListItemIcon>
-                                <ListItemText primary={feature} />
-                            </ListItem>
-                        ))}
-                    </List>
-
-                    <Box mt={4}>
-                        <Button variant="contained" color="primary" size="large" onClick={() => navigate('/paintcalculator')}>
-                            Get a Free Estimate
-                        </Button>
-                    </Box>
-                </CardContent>
-            </Card>
-        </Container>
-    );
+              Get a Free Estimate
+            </Button>
+          </Box>
+        </Reveal>
+      </Section>
+    </Box>
+  );
 }

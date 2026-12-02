@@ -1,9 +1,7 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useMemo, useState, useEffect, useRef } from "react";
 import {
   Box,
-  Container,
   Typography,
-  Grid,
   TextField,
   Button,
   RadioGroup,
@@ -15,311 +13,617 @@ import {
   FormControl,
   InputLabel,
   Select,
-  MenuItem
+  MenuItem,
 } from "@mui/material";
-import jsPDF from "jspdf";
-import autoTable from 'jspdf-autotable';
-import companyLogo from '../data/pmlogo-removebg-preview.png'
+import { Link as RouterLink } from "react-router-dom";
+import companyLogo from "../data/pmlogo-removebg-preview.png";
 import axios from "axios";
+import PageHero from "../components/PageHero";
+import Section from "../components/Section";
+import Reveal from "../components/Reveal";
+import rateCardProducts2026 from "../data/rateCardProducts2026";
+import { createEstimatePdf } from "../utils/createEstimatePdf";
 
-const paintTypes = [
-  { label: "Royal Emulsion", cost: 220, coverage: 140 },
-  { label: "Distemper", cost: 120, coverage: 100 },
-  { label: "Putty", cost: 70, coverage: 80 },
-  { label: "Primer", cost: 100, coverage: 90 },
-];
+const COMPANY_ID =
+  process.env.REACT_APP_COMPANY_ID || "686154b5cbe093c404c97c5b";
 
+const formatInr = (value) =>
+  `₹${Number(value || 0).toLocaleString("en-IN")}`;
 
-
+/**
+ * Rate card 2026 pricing:
+ * - unit: sqft
+ * - priceWithoutLabor = labour only (₹/sq.ft midpoint)
+ * - priceWithLabor = labour + material (₹/sq.ft midpoint)
+ * Estimate = paintable area × selected rate (+ optional GST)
+ */
 const PaintCalculator = () => {
-  const [projectType, setProjectType] = useState("");
-  const [spaceType, setSpaceType] = useState("");
-  const [area, setArea] = useState(0);
-  const [allPaints, setAllpaints] = useState([]);
-  const [paintType, setPaintType] = useState("");
-  const [puttyCoats, setPuttyCoats] = useState(1);
-  const [paintCoats, setPaintCoats] = useState(2);
-  const [includeLabor, setIncludeLabor] = useState(false);
+  const [spaceType, setSpaceType] = useState("Interior");
+  const [area, setArea] = useState("");
+  const [packages, setPackages] = useState(rateCardProducts2026);
+  const [packageId, setPackageId] = useState("");
+  const [pricingMode, setPricingMode] = useState("labourMaterial");
+  const [includeGst, setIncludeGst] = useState(true);
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [customerEmail, setCustomerEmail] = useState("");
   const [result, setResult] = useState(null);
-  const [showResetMsg, setShowResetMsg] = useState(false);
-  const pdfRef = useRef();
+  const [downloading, setDownloading] = useState(false);
+  const [toast, setToast] = useState({
+    open: false,
+    message: "",
+    severity: "success",
+  });
+  const estimateNotifiedRef = useRef(false);
 
-  const canSizes = [20, 10, 4, 1];
+  const areaNumber = Number(area) || 0;
+
+  useEffect(() => {
+    axios
+      .get(`${process.env.REACT_APP_MY_API}/api/products/${COMPANY_ID}`)
+      .then((res) => {
+        const rows = Array.isArray(res.data) ? res.data : [];
+        const sqftPackages = rows.filter(
+          (p) => p.unit === "sqft" && p.isAvailable !== false
+        );
+        if (sqftPackages.length > 0) {
+          setPackages(sqftPackages);
+        } else {
+          setPackages(rateCardProducts2026);
+        }
+      })
+      .catch(() => setPackages(rateCardProducts2026));
+  }, []);
+
+  const filteredPackages = useMemo(() => {
+    return packages.filter((p) => {
+      if (spaceType === "Interior") {
+        return p.usageType === "Interior" || p.usageType === "Both";
+      }
+      if (spaceType === "Exterior") {
+        return p.usageType === "Exterior" || p.usageType === "Both";
+      }
+      return true;
+    });
+  }, [packages, spaceType]);
+
+  useEffect(() => {
+    if (!filteredPackages.some((p) => p._id === packageId)) {
+      setPackageId(filteredPackages[0]?._id || "");
+      setResult(null);
+    }
+  }, [filteredPackages, packageId]);
+
+  const selected = filteredPackages.find((p) => p._id === packageId);
+
+  const ratePerSqft = selected
+    ? pricingMode === "labourMaterial"
+      ? selected.priceWithLabor
+      : selected.priceWithoutLabor
+    : 0;
 
   const handleCalculate = () => {
-    const selected = allPaints.find((p) => p.name === paintType);
-    if (!selected || area <= 0) return;
+    if (!selected || areaNumber <= 0) {
+      setToast({
+        open: true,
+        message: "Select a package and enter paintable area greater than 0.",
+        severity: "warning",
+      });
+      return;
+    }
 
-    const paintRequired = Math.ceil((area * paintCoats) / selected.estimatedCoverage);
-    const costPerLiter = includeLabor ? selected.priceWithLabor : selected.priceWithoutLabor;
-    const paintCost = paintRequired * costPerLiter;
-    const puttyCost = puttyCoats * area * 6;
-    const laborCost = includeLabor ? area * 8 : 0;
-    const total = paintCost + puttyCost + laborCost;
-    const gst = Math.round(total * 0.18);
-    const grandTotal = total + gst;
-    const costPerSqft = (grandTotal / area).toFixed(2);
+    const subtotal = Math.round(areaNumber * ratePerSqft);
+    const gst = includeGst ? Math.round(subtotal * 0.18) : 0;
+    const grandTotal = subtotal + gst;
 
-    const suggestedCans = {};
-    let remaining = paintRequired;
-    canSizes.forEach((size) => {
-      if (remaining >= size) {
-        const count = Math.floor(remaining / size);
-        suggestedCans[size] = count;
-        remaining -= count * size;
-      }
-    });
-    if (remaining > 0) suggestedCans[1] = (suggestedCans[1] || 0) + 1;
-
-    setResult({
-      litres: paintRequired,
-      paintCost,
-      puttyCost,
-      laborCost,
-      total,
+    const nextResult = {
+      packageName: selected.name,
+      pricingLabel:
+        pricingMode === "labourMaterial"
+          ? "Labour + material"
+          : "Labour only",
+      ratePerSqft,
+      area: areaNumber,
+      subtotal,
       gst,
       grandTotal,
-      costPerSqft,
-      suggestedCans,
+      includeGst,
+      description: selected.description,
+    };
+    setResult(nextResult);
+    estimateNotifiedRef.current = false;
+
+    // Notify admin via contact API when lead details exist
+    if (customerPhone.trim() || customerEmail.trim()) {
+      notifyEstimateLead(nextResult).catch(() => {});
+    }
+  };
+
+  const buildEstimateMessage = (estimate) => {
+    const advanceAmt = Math.round(estimate.grandTotal * 0.3);
+    const midAmt = Math.round(estimate.grandTotal * 0.4);
+    const finalAmt = estimate.grandTotal - advanceAmt - midAmt;
+
+    return [
+      "New paint estimate from website calculator (Rate Card 2026)",
+      "",
+      `Name: ${customerName.trim() || "Not provided"}`,
+      `Phone: ${customerPhone.trim() || "Not provided"}`,
+      `Email: ${customerEmail.trim() || "Not provided"}`,
+      "",
+      `Space type: ${spaceType}`,
+      `Package: ${estimate.packageName}`,
+      `Pricing: ${estimate.pricingLabel}`,
+      `Paintable area: ${estimate.area.toLocaleString("en-IN")} sq.ft`,
+      `Rate: ₹${estimate.ratePerSqft}/sq.ft`,
+      `Subtotal: ₹${estimate.subtotal.toLocaleString("en-IN")}`,
+      estimate.includeGst
+        ? `GST (18%): ₹${estimate.gst.toLocaleString("en-IN")}`
+        : "GST: not included in total",
+      `Grand total: ₹${estimate.grandTotal.toLocaleString("en-IN")}`,
+      "",
+      "Suggested payment:",
+      `- Advance 30%: ₹${advanceAmt.toLocaleString("en-IN")}`,
+      `- During work 40%: ₹${midAmt.toLocaleString("en-IN")}`,
+      `- Completion 30%: ₹${finalAmt.toLocaleString("en-IN")}`,
+    ].join("\n");
+  };
+
+  const notifyEstimateLead = async (estimate) => {
+    if (estimateNotifiedRef.current) return true;
+
+    await axios.post(`${process.env.REACT_APP_MY_API}/api/contact`, {
+      name: customerName.trim() || "Website estimate lead",
+      email: customerEmail.trim(),
+      phone: customerPhone.trim(),
+      message: buildEstimateMessage(estimate),
+      source: "estimate",
     });
+
+    estimateNotifiedRef.current = true;
+    return true;
   };
 
   const handleReset = () => {
-    setProjectType("");
-    setSpaceType("");
-    setArea(0);
-    setPaintType("");
-    setPuttyCoats(1);
-    setPaintCoats(2);
-    setIncludeLabor(false);
+    setSpaceType("Interior");
+    setArea("");
+    setPricingMode("labourMaterial");
+    setIncludeGst(true);
+    setCustomerName("");
+    setCustomerPhone("");
+    setCustomerEmail("");
     setResult(null);
-    setShowResetMsg(true);
+    estimateNotifiedRef.current = false;
+    setPackageId(filteredPackages[0]?._id || "");
+    setToast({
+      open: true,
+      message: "Form has been reset successfully!",
+      severity: "success",
+    });
   };
 
-  useEffect(() => {
-    axios.get(`${process.env.REACT_APP_MY_API}/api/products/686154b5cbe093c404c97c5b`).then((res) => {
-      setAllpaints(res.data);
-    });
-  }, []);
+  const downloadPDF = async () => {
+    if (!result || !selected) return;
 
-  const downloadPDF = () => {
-    const doc = new jsPDF();
-    const date = new Date().toLocaleDateString();
-    const selected = allPaints.find((p) => p.name === paintType);
-    const rate = includeLabor ? selected?.priceWithLabor : selected?.priceWithoutLabor;
-
-    const paintRequired = Math.ceil((area * paintCoats) / selected.estimatedCoverage);
-    const paintCost = paintRequired * rate;
-    const puttyCost = puttyCoats * area * 6;
-    const laborCost = includeLabor ? area * 8 : 0;
-    const subtotal = paintCost + puttyCost + laborCost;
-    const gst = Math.round(subtotal * 0.18);
-    const grandTotal = subtotal + gst;
-
-    const suggestedCans = {};
-    let remaining = paintRequired;
-    const canSizes = [20, 10, 4, 1];
-    canSizes.forEach((size) => {
-      if (remaining >= size) {
-        const count = Math.floor(remaining / size);
-        suggestedCans[size] = count;
-        remaining -= count * size;
-      }
-    });
-    if (remaining > 0) suggestedCans[1] = (suggestedCans[1] || 0) + 1;
-
-    // Logo
-    if (companyLogo) {
-      doc.addImage(companyLogo, 'PNG', 15, 10, 40, 20);
+    if (!customerPhone.trim() && !customerEmail.trim()) {
+      setToast({
+        open: true,
+        message: "Add your phone or email so we can save this estimate and follow up.",
+        severity: "warning",
+      });
+      return;
     }
 
-    // Company Info
-    doc.setFontSize(14);
-    doc.setFont("helvetica", "bold");
-    doc.text("PM Enterprises", 200, 15, { align: "right" });
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "normal");
-    doc.text("B/4 25 Gaytrinagar Chandloadiya 382470 Gujarat", 200, 21, { align: "right" });
-    doc.text("GSTIN/UIN: 24ABOPY8217G2Z5", 200, 27, { align: "right" });
+    setDownloading(true);
+    try {
+      try {
+        await notifyEstimateLead(result);
+      } catch (notifyErr) {
+        console.warn("Estimate email notify failed:", notifyErr);
+        setToast({
+          open: true,
+          message: "Estimate PDF will download, but email notify failed. Please try contact form too.",
+          severity: "warning",
+        });
+      }
 
-    // Title
-    doc.setFontSize(16);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(40);
-    doc.text("Estimate", 105, 40, { align: "center" });
-
-    // Date & Ref
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "normal");
-    doc.setTextColor(0);
-    doc.text(`Date: ${date}`, 15, 50);
-    doc.text(`Estimate #: EST-${Date.now().toString().slice(-5)}`, 200, 50, { align: "right" });
-
-    // Project Info
-    let y = 60;
-    doc.setFontSize(11);
-    doc.setFont("helvetica", "bold");
-    doc.text("Project Details", 15, y);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(10);
-    y += 6;
-    doc.text(`• Area: ${area} sq.ft`, 15, y);
-    y += 6;
-    doc.text(`• Paint: ${selected.name} (${selected.brand}, ${selected.finish})`, 15, y);
-    y += 6;
-    doc.text(`• Paint Coats: ${paintCoats}`, 15, y);
-    y += 6;
-    doc.text(`• Putty Coats: ${puttyCoats}`, 15, y);
-    y += 6;
-    doc.text(`• Labor Included: ${includeLabor ? 'Yes' : 'No'}`, 15, y);
-
-    // Table
-    autoTable(doc, {
-      startY: y + 10,
-      head: [['Item', 'Quantity', 'Rate', 'Amount']],
-      body: [
-        ['Paint Required', `${paintRequired} L`, rate, paintCost],
-        ['Wall Putty', '-', '-', puttyCost],
-        ['Labor', '-', '-', laborCost],
-        ['Subtotal', '', '', subtotal],
-        ['GST (18%)', '', '', gst],
-        [{ content: 'Grand Total', colSpan: 3, styles: { fontStyle: 'bold' } }, grandTotal]
-      ],
-      styles: { fontSize: 10 },
-      headStyles: { fillColor: [22, 160, 133], textColor: 255 },
-      theme: 'striped'
-    });
-
-    const afterTableY = doc.lastAutoTable.finalY;
-
-    // Suggested Can Sizes
-    const canText = Object.entries(suggestedCans)
-      .map(([size, qty]) => `✔ ${qty} x ${size}L`).join(", ");
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "bold");
-    doc.text("Suggested Can Sizes", 15, afterTableY + 10);
-    doc.setFont("helvetica", "normal");
-    doc.text(canText, 15, afterTableY + 16);
-
-    // Terms
-    doc.setFontSize(9);
-    doc.setTextColor(100);
-    doc.text("Terms & Conditions:", 15, afterTableY + 30);
-    doc.setFontSize(8);
-    doc.text([
-      "1. This estimate is valid for 15 days.",
-      "2. Rates are approximate and may vary based on site conditions.",
-      "3. GST is applied as per government norms.",
-      "4. Brand-specific paint coverage may vary.",
-      "5. Final billing will reflect actual consumption and labor."
-    ], 15, afterTableY + 35);
-
-    doc.save("Paint_Estimate.pdf");
+      createEstimatePdf({
+        result,
+        spaceType,
+        customerName,
+        customerPhone,
+        logoDataUrl: companyLogo,
+      });
+      setToast({
+        open: true,
+        message: "Estimate PDF downloaded. Our team has been notified.",
+        severity: "success",
+      });
+    } catch (err) {
+      console.error(err);
+      setToast({
+        open: true,
+        message: "Could not create PDF. Please try again.",
+        severity: "error",
+      });
+    } finally {
+      setDownloading(false);
+    }
   };
 
+  const fieldSx = { mb: 2.25 };
+  const advance = result ? Math.round(result.grandTotal * 0.3) : 0;
+  const mid = result ? Math.round(result.grandTotal * 0.4) : 0;
+  const finalPay = result ? result.grandTotal - advance - mid : 0;
 
   return (
-    <Box sx={{ position: "relative", minHeight: "100vh", pb: 10 }}>
-      <Container maxWidth="sm" sx={{ mt: 6, backgroundColor: "rgba(255,255,255,0.95)", p: 4, borderRadius: 3, boxShadow: 3 }}>
-        <Typography variant="h4" gutterBottom align="center">Paint Budget Calculator</Typography>
+    <Box>
+      <PageHero
+        compact
+        brand="PM Enterprise"
+        title="Paint budget calculator"
+        subtitle="2026 Ahmedabad rate card — estimate from paintable sq.ft using labour-only or labour + material packages."
+        image="/assets/premium_photo-1700237621949-c7850c78d2ac.avif"
+        primaryCta={{ label: "Contact Us", to: "/contact" }}
+      />
 
-        <Grid container spacing={2}>
-          <Grid item xs={12}>
-            <Typography variant="subtitle1">Type of Project:</Typography>
-            <RadioGroup row value={projectType} onChange={(e) => {
-              setProjectType(e.target.value);
-              setPaintCoats(e.target.value === "fresh" ? 2 : 1);
-            }}>
-              <FormControlLabel value="fresh" control={<Radio />} label="Fresh Painting" />
-              <FormControlLabel value="repainting" control={<Radio />} label="Repainting" />
+      <Section
+        eyebrow="Rate Card 2026"
+        title="Build your painting estimate"
+        subtitle="Enter actual paintable wall/ceiling area. Rates are midpoints from the customer rate card; final quote after site visit."
+        maxWidth="md"
+      >
+        <Reveal>
+          <Box
+            sx={{
+              p: { xs: 2.5, sm: 3.5 },
+              backgroundColor: "background.paper",
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: 2,
+            }}
+          >
+            <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1 }}>
+              Your details
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+              Add phone or email so we can save your estimate and follow up.
+            </Typography>
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+                gap: 2,
+                mb: 2.5,
+              }}
+            >
+              <TextField
+                label="Customer name"
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                fullWidth
+                placeholder="e.g. Rahul Shah"
+              />
+              <TextField
+                label="Phone"
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                fullWidth
+                placeholder="e.g. 98765 43210"
+              />
+              <TextField
+                label="Email"
+                type="email"
+                value={customerEmail}
+                onChange={(e) => setCustomerEmail(e.target.value)}
+                fullWidth
+                placeholder="e.g. you@email.com"
+                sx={{ gridColumn: { sm: "1 / -1" } }}
+              />
+            </Box>
+
+            <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1 }}>
+              Space type
+            </Typography>
+            <RadioGroup
+              value={spaceType}
+              onChange={(e) => setSpaceType(e.target.value)}
+              sx={{
+                flexDirection: { xs: "column", sm: "row" },
+                gap: { xs: 0, sm: 2 },
+                mb: 2.5,
+              }}
+            >
+              <FormControlLabel
+                value="Interior"
+                control={<Radio color="secondary" />}
+                label="Interior"
+              />
+              <FormControlLabel
+                value="Exterior"
+                control={<Radio color="secondary" />}
+                label="Exterior"
+              />
             </RadioGroup>
-          </Grid>
 
-          <Grid item xs={12}>
-            <Typography variant="subtitle1">Space Type:</Typography>
-            <RadioGroup row value={spaceType} onChange={(e) => setSpaceType(e.target.value)}>
-              <FormControlLabel value="interior" control={<Radio />} label="Interior" />
-              <FormControlLabel value="exterior" control={<Radio />} label="Exterior" />
-            </RadioGroup>
-          </Grid>
-
-          <Grid item xs={12}>
-            <TextField label="Total Area (sq. ft.)" type="tax" fullWidth value={area} onChange={(e) => setArea(Number(e.target.value))} />
-          </Grid>
-
-          <Grid item xs={12}>
-            <FormControl fullWidth required>
-              <InputLabel id="paint-type-label">Select Paint Type</InputLabel>
-              <Select labelId="paint-type-label" value={paintType} onChange={(e) => setPaintType(e.target.value)}>
-                {allPaints.map((item) => (
-                  <MenuItem key={item._id} value={item.name}>
-                    {item.name} (₹{includeLabor ? item.priceWithLabor : item.priceWithoutLabor}/ltr, {item.estimatedCoverage} sqft/ltr)
+            <FormControl fullWidth required sx={fieldSx}>
+              <InputLabel id="package-label">Work package</InputLabel>
+              <Select
+                labelId="package-label"
+                label="Work package"
+                value={packageId}
+                onChange={(e) => {
+                  setPackageId(e.target.value);
+                  setResult(null);
+                }}
+              >
+                {filteredPackages.map((item) => (
+                  <MenuItem key={item._id} value={item._id}>
+                    {item.name}
                   </MenuItem>
                 ))}
               </Select>
             </FormControl>
-          </Grid>
 
-          <Grid item xs={12}>
-            <TextField label="Paint Coats" fullWidth type="number" value={paintCoats} onChange={(e) => setPaintCoats(Number(e.target.value))} helperText="Default: 2 for fresh, 1 for repaint" />
-          </Grid>
+            {selected && (
+              <Typography
+                variant="body2"
+                color="text.secondary"
+                sx={{ mb: 2.5, lineHeight: 1.6 }}
+              >
+                {selected.description}
+              </Typography>
+            )}
 
-          <Grid item xs={12}>
-            <TextField label="Wall Putty Coats" fullWidth type="number" value={puttyCoats} onChange={(e) => setPuttyCoats(Number(e.target.value))} />
-          </Grid>
+            <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1 }}>
+              Pricing
+            </Typography>
+            <RadioGroup
+              value={pricingMode}
+              onChange={(e) => {
+                setPricingMode(e.target.value);
+                setResult(null);
+              }}
+              sx={{
+                flexDirection: { xs: "column", sm: "row" },
+                gap: { xs: 0, sm: 2 },
+                mb: 1,
+              }}
+            >
+              <FormControlLabel
+                value="labourOnly"
+                control={<Radio color="secondary" />}
+                label={`Labour only — ${formatInr(selected?.priceWithoutLabor)}/sq.ft`}
+              />
+              <FormControlLabel
+                value="labourMaterial"
+                control={<Radio color="secondary" />}
+                label={`Labour + material — ${formatInr(selected?.priceWithLabor)}/sq.ft`}
+              />
+            </RadioGroup>
 
-          <Grid item xs={12}>
-            <FormControlLabel control={<Checkbox checked={includeLabor} onChange={(e) => setIncludeLabor(e.target.checked)} />} label="Include Labor Cost" />
-          </Grid>
+            <TextField
+              label="Paintable area (sq. ft.)"
+              type="number"
+              fullWidth
+              value={area}
+              onChange={(e) => setArea(e.target.value)}
+              inputProps={{ min: 0 }}
+              helperText="Use actual wall/ceiling paintable area, not carpet area alone."
+              sx={fieldSx}
+            />
 
-          <Grid item xs={6}>
-            <Button variant="contained" fullWidth onClick={handleCalculate}>Calculate Estimate</Button>
-          </Grid>
-          <Grid item xs={6}>
-            <Button variant="outlined" color="secondary" fullWidth onClick={handleReset} disabled={!projectType && !spaceType && !area && !puttyCoats && !includeLabor && !result}>Reset</Button>
-          </Grid>
+            <FormControlLabel
+              sx={{ mb: 2 }}
+              control={
+                <Checkbox
+                  checked={includeGst}
+                  onChange={(e) => setIncludeGst(e.target.checked)}
+                  color="secondary"
+                />
+              }
+              label="Show GST (18%) separately in total"
+            />
 
-          {result && (
-            <Grid item xs={12}>
-              <Box ref={pdfRef} mt={3} p={2} border="1px solid #ccc" borderRadius={2}>
-                <Typography variant="h5" align="center">PM Enterprises</Typography>
-                <Typography align="center">B/4 25 Gaytrinagar Chandloadiya 382470 Gujarat, India</Typography>
-                <Typography align="center">GSTIN: 24ABOPY8217G2Z5 </Typography>
-                <Typography align="center" variant="h6" mt={2}>Estimate</Typography>
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+                gap: 1.5,
+              }}
+            >
+              <Button
+                variant="contained"
+                color="secondary"
+                size="large"
+                fullWidth
+                onClick={handleCalculate}
+                sx={{ py: 1.35 }}
+              >
+                Calculate estimate
+              </Button>
+              <Button
+                variant="outlined"
+                color="primary"
+                size="large"
+                fullWidth
+                onClick={handleReset}
+                sx={{ py: 1.35 }}
+              >
+                Reset
+              </Button>
+            </Box>
 
-                <Typography mt={2}>Paint Required: {result.litres} litres</Typography>
-                <Typography>Paint Cost: ₹{result.paintCost}</Typography>
-                <Typography>Wall Putty Cost: ₹{result.puttyCost}</Typography>
-                <Typography>Labor Cost: ₹{result.laborCost}</Typography>
-                <Typography>GST (18%): ₹{result.gst}</Typography>
-                <Typography>Cost Per Sq.ft: ₹{result.costPerSqft}</Typography>
-                <Typography variant="h6" mt={2}>Total Estimate: ₹{result.grandTotal}</Typography>
+            {result && (
+              <Box
+                sx={{
+                  mt: 4,
+                  borderRadius: 2,
+                  overflow: "hidden",
+                  border: "1px solid",
+                  borderColor: "divider",
+                  backgroundColor: "background.paper",
+                }}
+              >
+                <Box
+                  sx={{
+                    px: { xs: 2.5, sm: 3 },
+                    py: 2,
+                    backgroundColor: "primary.main",
+                    color: "common.white",
+                  }}
+                >
+                  <Typography
+                    variant="overline"
+                    sx={{ letterSpacing: "0.12em", color: "secondary.light" }}
+                  >
+                    Rate Card 2026 estimate
+                  </Typography>
+                  <Typography
+                    variant="h5"
+                    sx={{ fontFamily: '"Syne", sans-serif', mt: 0.5 }}
+                  >
+                    {formatInr(result.grandTotal)}
+                  </Typography>
+                  <Typography variant="body2" sx={{ opacity: 0.8 }}>
+                    {result.includeGst
+                      ? "Including GST preview"
+                      : "Excluding GST"}{" "}
+                    · ≈ {formatInr((result.grandTotal / result.area).toFixed(2))}
+                    /sq.ft overall
+                  </Typography>
+                </Box>
 
-                <Typography mt={2}><strong>Suggested Can Sizes:</strong></Typography>
-                {Object.entries(result.suggestedCans).map(([size, count]) => (
-                  <Typography key={size}>• {count} x {size}L</Typography>
-                ))}
+                <Box sx={{ p: { xs: 2.5, sm: 3 } }}>
+                  <Box
+                    sx={{
+                      display: "grid",
+                      gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+                      gap: 1.25,
+                      mb: 2.5,
+                    }}
+                  >
+                    <Typography variant="body2">
+                      <strong>Package:</strong> {result.packageName}
+                    </Typography>
+                    <Typography variant="body2">
+                      <strong>Pricing:</strong> {result.pricingLabel}
+                    </Typography>
+                    <Typography variant="body2">
+                      <strong>Area:</strong>{" "}
+                      {result.area.toLocaleString("en-IN")} sq.ft
+                    </Typography>
+                    <Typography variant="body2">
+                      <strong>Rate:</strong> {formatInr(result.ratePerSqft)} /
+                      sq.ft
+                    </Typography>
+                    <Typography variant="body2">
+                      <strong>Subtotal:</strong> {formatInr(result.subtotal)}
+                    </Typography>
+                    {result.includeGst && (
+                      <Typography variant="body2">
+                        <strong>GST (18%):</strong> {formatInr(result.gst)}
+                      </Typography>
+                    )}
+                  </Box>
 
-                <Typography mt={3} variant="subtitle2">Terms and Conditions:</Typography>
-                <Typography variant="caption">1. Prices are indicative and may vary based on location.<br />2. GST is calculated at 18%.<br />3. Estimate is valid for 15 days from date of generation.<br />4. Labor charges are approximated and may change depending on site condition.</Typography>
+                  <Typography variant="subtitle2" sx={{ mb: 1 }}>
+                    Suggested payment
+                  </Typography>
+                  <Box
+                    sx={{
+                      display: "grid",
+                      gridTemplateColumns: { xs: "1fr", sm: "repeat(3, 1fr)" },
+                      gap: 1,
+                      mb: 2.5,
+                    }}
+                  >
+                    {[
+                      ["Advance 30%", advance],
+                      ["During work 40%", mid],
+                      ["Completion 30%", finalPay],
+                    ].map(([label, amount]) => (
+                      <Box
+                        key={label}
+                        sx={{
+                          p: 1.5,
+                          borderRadius: 1.5,
+                          backgroundColor: "#EEF1F5",
+                        }}
+                      >
+                        <Typography variant="caption" color="text.secondary">
+                          {label}
+                        </Typography>
+                        <Typography variant="subtitle2">
+                          {formatInr(amount)}
+                        </Typography>
+                      </Box>
+                    ))}
+                  </Box>
+
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    display="block"
+                    sx={{ lineHeight: 1.6, mb: 2.5 }}
+                  >
+                    Indicative midpoint rates for planning. Crack repair,
+                    waterproofing, scaffolding and furniture shifting are extra
+                    unless agreed. PDF is valid 15 days; confirm after free site
+                    visit.
+                  </Typography>
+
+                  <Box
+                    sx={{
+                      display: "grid",
+                      gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+                      gap: 1.5,
+                    }}
+                  >
+                    <Button
+                      variant="contained"
+                      color="secondary"
+                      size="large"
+                      fullWidth
+                      onClick={downloadPDF}
+                      disabled={downloading}
+                    >
+                      {downloading ? "Preparing PDF…" : "Download estimate PDF"}
+                    </Button>
+                    <Button
+                      component={RouterLink}
+                      to="/contact"
+                      variant="outlined"
+                      color="primary"
+                      size="large"
+                      fullWidth
+                    >
+                      Book free site visit
+                    </Button>
+                  </Box>
+                </Box>
               </Box>
-              <Box mt={2} display="flex" gap={2}>
-                <Button variant="contained" color="primary" size="large">Contact Us</Button>
-                <Button variant="outlined" color="secondary" size="large" onClick={downloadPDF}>Download Estimate</Button>
-              </Box>
-            </Grid>
-          )}
-        </Grid>
+            )}
+          </Box>
+        </Reveal>
 
-        <Snackbar open={showResetMsg} autoHideDuration={3000} onClose={() => setShowResetMsg(false)} anchorOrigin={{ vertical: "bottom", horizontal: "center" }}>
-          <Alert onClose={() => setShowResetMsg(false)} severity="success" sx={{ width: "100%" }}>
-            Form has been reset successfully!
+        <Snackbar
+          open={toast.open}
+          autoHideDuration={3500}
+          onClose={() => setToast({ ...toast, open: false })}
+          anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+        >
+          <Alert
+            onClose={() => setToast({ ...toast, open: false })}
+            severity={toast.severity}
+            sx={{ width: "100%" }}
+          >
+            {toast.message}
           </Alert>
         </Snackbar>
-      </Container>
+      </Section>
     </Box>
   );
 };
 
 export default PaintCalculator;
-

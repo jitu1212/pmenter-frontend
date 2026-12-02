@@ -1,7 +1,6 @@
-// src/App.js
 import React from "react";
-import { ThemeProvider, CssBaseline, GlobalStyles } from "@mui/material";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { ThemeProvider, CssBaseline, Box } from "@mui/material";
+import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
 import theme from "./theme";
 
 import Home from "./pages/Home";
@@ -14,20 +13,29 @@ import WhyUs from "./pages/WhyUs";
 import Projects from "./pages/Projects";
 import AdminLogin from "./Admin/AdminLogin";
 import AdminDashboard from "./Admin/AdminDashboard";
+import NotFound from "./pages/NotFound";
 
-function App() {
+function AppShell() {
+  const location = useLocation();
+  const isAdmin = location.pathname.startsWith("/admin");
+
   return (
-    <ThemeProvider theme={theme}>
-      <CssBaseline />
-      <GlobalStyles
-        styles={{
-          '.slick-slide > div': {
-            height: '100%',
-          },
+    <Box
+      sx={{
+        minHeight: "100vh",
+        display: "flex",
+        flexDirection: "column",
+        backgroundColor: "background.default",
+      }}
+    >
+      <Navbar />
+      <Box
+        component="main"
+        sx={{
+          flex: 1,
+          pt: isAdmin ? 0 : 0,
         }}
-      />
-      <BrowserRouter>
-        <Navbar />
+      >
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/services" element={<Services />} />
@@ -37,8 +45,20 @@ function App() {
           <Route path="/paintcalculator" element={<PaintCalculator />} />
           <Route path="/admin-login" element={<AdminLogin />} />
           <Route path="/admin-dashboard" element={<AdminDashboard />} />
+          <Route path="*" element={<NotFound />} />
         </Routes>
-        <Footer />
+      </Box>
+      <Footer />
+    </Box>
+  );
+}
+
+function App() {
+  return (
+    <ThemeProvider theme={theme}>
+      <CssBaseline />
+      <BrowserRouter>
+        <AppShell />
       </BrowserRouter>
     </ThemeProvider>
   );

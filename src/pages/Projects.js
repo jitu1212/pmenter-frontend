@@ -1,44 +1,75 @@
-import React, { useEffect, useState } from 'react';
-import { Grid, Box, Container, Typography } from '@mui/material';
-import ProjectCard from '../components/ProjectCard';
-import axios from 'axios';
+import React, { useEffect, useState } from "react";
+import { Box, Typography, CircularProgress } from "@mui/material";
+import axios from "axios";
+import ProjectCard from "../components/ProjectCard";
+import PageHero from "../components/PageHero";
+import Section from "../components/Section";
+import Reveal from "../components/Reveal";
 
 const Projects = () => {
-    const [project, setProject] = useState([])
+  const [projects, setProjects] = useState([]);
+  const [loading, setLoading] = useState(true);
 
+  useEffect(() => {
+    axios({
+      method: "GET",
+      url: `${process.env.REACT_APP_MY_API}/api/projects`,
+    })
+      .then((res) => {
+        setProjects(res.data?.data || []);
+      })
+      .catch((err) => {
+        console.warn(err);
+      })
+      .finally(() => setLoading(false));
+  }, []);
 
-    useEffect(() => {
-        axios({
-            method: "GET",
-            url: `${process.env.REACT_APP_MY_API}/api/projects`,
+  return (
+    <Box>
+      <PageHero
+        compact
+        brand="PM Enterprise"
+        title="Our projects"
+        subtitle="Recent interiors and exteriors finished for homeowners and businesses across Ahmedabad."
+        image="http://res.cloudinary.com/dcyszo7yw/image/upload/v1751561495/l6ym4vowg2qvkoztdazt.jpg"
+        primaryCta={{ label: "Start Your Project", to: "/contact" }}
+      />
 
-        }).then((res) => {
-            console.log(res.data)
-            setProject(res.data.data)
-        }).catch((err) => {
-            console.warn(err)
-        })
-    }, [])
-    return (
-        <Box sx={{ width: '100%' }}>
-            <Container sx={{ mt: 2 }} maxWidth={false}>
-                <Typography variant="h4" gutterBottom>
-                    Our Projects
-                </Typography>
-                <Grid container spacing={1}>
-                    {project.map((project) => (
-                        <Grid item xs={12} sm={6} md={4} key={project.id}>
-                            <ProjectCard project={project} />
-                        </Grid>
-                    ))}
-                </Grid>
-            </Container>
-        </Box>
-
-    );
+      <Section
+        eyebrow="Gallery"
+        title="Proof on the wall"
+        subtitle="Browse completed work — tap a project for dates, services, and detail."
+      >
+        {loading ? (
+          <Box sx={{ display: "flex", justifyContent: "center", py: 8 }}>
+            <CircularProgress color="primary" />
+          </Box>
+        ) : projects.length === 0 ? (
+          <Typography color="text.secondary">
+            Projects will appear here once they are published.
+          </Typography>
+        ) : (
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: {
+                xs: "1fr",
+                sm: "1fr 1fr",
+                md: "repeat(3, 1fr)",
+              },
+              gap: { xs: 2, md: 3 },
+            }}
+          >
+            {projects.map((project, index) => (
+              <Reveal key={project._id || index} delay={(index % 3) * 70}>
+                <ProjectCard project={project} />
+              </Reveal>
+            ))}
+          </Box>
+        )}
+      </Section>
+    </Box>
+  );
 };
-
-
-
 
 export default Projects;
